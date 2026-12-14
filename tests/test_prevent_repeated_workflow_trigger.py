@@ -92,3 +92,10 @@ def test_allows_with_explicit_bypass_or_unrelated_command(monkeypatch):
         "tool_input": {"command": 'echo "gh workflow run ci"'},
     })
     assert res2 == {}
+
+
+def test_gh_api_dispatches_found_after_many_flags():
+    cmd = 'gh api -X POST -H "Accept: x" -H "Y: z" repos/o/r/actions/workflows/w.yml/dispatches -f ref=main'
+    assert mod.parse_trigger_segment(cmd) == (None, None)
+    assert mod.parse_trigger_segment("gh api repos/o/r/dispatches --repo o/r") == ("o/r", None)
+    assert mod.parse_trigger_segment("gh api repos/o/r/issues -H 'X: dispatches'") is None

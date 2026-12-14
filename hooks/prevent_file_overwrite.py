@@ -39,12 +39,17 @@ from lib.hook_io import (  # noqa: E402
 GLOBS_ENV = "AGENT_GUARD_PROTECT_OVERWRITE_GLOBS"
 DIRS_ENV = "AGENT_GUARD_PROTECT_OVERWRITE_DIRS"
 
+# Plain ``>file``, ``1>file``, ``&>file`` and ``>|file`` overwrite; ``>>``, ``2>`` and
+# fd duplications such as ``2>&1`` do not.
 REDIRECT_PATTERN = re.compile(
-    r"(?:(?<![>\d<])>(?!>)\s*|(?:\b(?:Out-File|Set-Content)\b[^|;&\r\n]*?(?:-FilePath|-Path)?\s+))"
+    r"(?:(?<![>\d<])|(?<![>\d<]\d)(?<=\b1)|(?<=&))>(?!>)\|?\s*"
     r"(?P<target>\"[^\"]+\"|'[^']+'|[^\s|;&<>]+)",
-    re.IGNORECASE,
 )
 COPY_MOVE_CMDS = frozenset({"cp", "copy", "mv", "move", "copy-item", "move-item"})
+POWERSHELL_WRITE_CMDS = frozenset({"out-file", "set-content"})
+LEADING_WRAPPERS = frozenset({"sudo", "command", "builtin", "exec", "nohup", "time", "env"})
+SEGMENT_SPLIT = re.compile(r"(?:&&|\|\||;|\||\r?\n|(?<![&>])&(?![&>]))")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _parse_csv_env(name: str) -> list[str]:
@@ -106,6 +111,78 @@ def _matches_protected(path: Path, globs: list[str], dirs: list[str], cwd: str) 
     return False
 
 
+def _clean(token: str) -> str:
+    return token.strip().strip("\"'")
+
+
+def _segment_targets(tokens: list[str]) -> list[str]:
+    """Return overwrite targets for one tokenized command segment."""
+    idx = 0
+    while idx < len(tokens) and (
+        ASSIGNMENT.match(tokens[idx]) or _clean(tokens[idx]).lower() in LEADING_WRAPPERS
+    ):
+        idx += 1
+    tokens = tokens[idx:]
+    if not tokens:
+        return []
+    cmd_name = _clean(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    args = tokens[1:]
+    lowered = [a.lower() for a in args]
+
+    if cmd_name == "tee":
+        if any(a in ("-a", "--append", "-ia", "-ai") for a in lowered):
+            return []
+        return [_clean(a) for a in args if not a.startswith("-")]
+
+    if cmd_name == "sed":
+        in_place = any(
+            a == "--in-place" or a.startswith("--in-place=")
+            or (a.startswith("-") and not a.startswith("--") and "i" in a[1:])
+            for a in args
+        )
+        if not in_place:
+            return []
+        return [_clean(a) for a in args if not a.startswith("-")]
+
+    if cmd_name == "dd":
+        return [_clean(a[3:]) for a in args if a.lower().startswith("of=")]
+
+    if cmd_name in POWERSHELL_WRITE_CMDS:
+        if any(a.startswith("-append") for a in lowered):
+            return []
+        path_flags = ("-filepath", "-path", "-literalpath")
+        for i, a in enumerate(lowered):
+            if a in path_flags and i + 1 < len(args):
+                return [_clean(args[i + 1])]
+        positionals = [a for a in args if not a.startswith("-")]
+        return [_clean(positionals[0])] if positionals else []
+
+    if cmd_name in COPY_MOVE_CMDS:
+        target_dir = None
+        sources: list[str] = []
+        skip = False
+        for i, a in enumerate(args):
+            if skip:
+                skip = False
+                continue
+            low = a.lower()
+            if low in ("-t", "--target-directory") and i + 1 < len(args):
+                target_dir = _clean(args[i + 1])
+                skip = True
+            elif low.startswith("--target-directory="):
+                target_dir = _clean(a.split("=", 1)[1])
+            elif a.startswith("-"):
+                continue
+            else:
+                sources.append(_clean(a))
+        if target_dir is not None:
+            base = target_dir.rstrip("/\\")
+            return [f"{base}/{src.replace(chr(92), '/').rsplit('/', 1)[-1]}" for src in sources]
+        if len(sources) >= 2:
+            return [sources[-1]]
+    return []
+
+
 def extract_shell_overwrite_targets(command: str) -> list[str]:
     """Return candidate destination file paths overwritten by redirection or copy/move."""
     targets: list[str] = []
@@ -114,7 +191,7 @@ def extract_shell_overwrite_targets(command: str) -> list[str]:
         if target and not target.startswith("-"):
             targets.append(target)
 
-    for seg in re.split(r"(?:&&|\|\||;|\||\r?\n)", command):
+    for seg in SEGMENT_SPLIT.split(command):
         seg = seg.strip()
         if not seg:
             continue
@@ -122,14 +199,7 @@ def extract_shell_overwrite_targets(command: str) -> list[str]:
             tokens = shlex.split(seg, comments=False, posix=False)
         except ValueError:
             tokens = seg.split()
-        if len(tokens) < 3:
-            continue
-        cmd_name = tokens[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if cmd_name not in COPY_MOVE_CMDS:
-            continue
-        positionals = [t.strip("\"'") for t in tokens[1:] if not t.startswith("-")]
-        if len(positionals) >= 2:
-            targets.append(positionals[-1])
+        targets.extend(t for t in _segment_targets(tokens) if t)
     return targets
 
 

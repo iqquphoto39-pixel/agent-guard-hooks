@@ -105,3 +105,42 @@ def test_denies_shell_copy_over_existing_protected_file(tmp_path):
         {"AGENT_GUARD_PROTECT_OVERWRITE_GLOBS": "tasks/*.md"},
     )
     assert res["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def _shell_denied(tmp_path, command: str) -> bool:
+    target = tmp_path / "tasks" / "t.md"
+    target.parent.mkdir(exist_ok=True)
+    target.write_text("existing\n", encoding="utf-8")
+    res = _run(
+        {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)},
+        {"AGENT_GUARD_PROTECT_OVERWRITE_GLOBS": "tasks/*.md"},
+    )
+    return bool(res) and res["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_denies_redirect_variants(tmp_path):
+    for cmd in ("echo x 1>tasks/t.md", "echo x &>tasks/t.md", "echo x >|tasks/t.md", "echo x > tasks/t.md"):
+        assert _shell_denied(tmp_path, cmd), cmd
+    for cmd in ("echo x 2>tasks/t.md", "echo x >> tasks/t.md", "echo x 2>&1"):
+        assert not _shell_denied(tmp_path, cmd), cmd
+
+
+def test_denies_tee_sed_dd_and_target_dir(tmp_path):
+    src = tmp_path / "other" / "t.md"
+    src.parent.mkdir()
+    src.write_text("new\n", encoding="utf-8")
+    assert _shell_denied(tmp_path, "echo x | tee tasks/t.md")
+    assert not _shell_denied(tmp_path, "echo x | tee -a tasks/t.md")
+    assert _shell_denied(tmp_path, "sed -i s/a/b/ tasks/t.md")
+    assert not _shell_denied(tmp_path, "sed -n p tasks/t.md")
+    assert _shell_denied(tmp_path, "dd if=/dev/zero of=tasks/t.md")
+    assert _shell_denied(tmp_path, "cp -t tasks other/t.md")
+    assert _shell_denied(tmp_path, "mv --target-directory=tasks other/t.md")
+    assert _shell_denied(tmp_path, "sleep 1 & echo x > tasks/t.md")
+
+
+def test_powershell_write_cmdlets(tmp_path):
+    assert _shell_denied(tmp_path, "Set-Content -Path tasks/t.md -Value x")
+    assert _shell_denied(tmp_path, '"x" | Out-File tasks/t.md')
+    assert _shell_denied(tmp_path, "Out-File -FilePath tasks/t.md")
+    assert not _shell_denied(tmp_path, '"x" | Out-File tasks/t.md -Append')

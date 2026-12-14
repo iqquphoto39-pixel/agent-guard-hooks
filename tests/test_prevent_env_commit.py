@@ -68,3 +68,49 @@ def test_allows_non_env_files_and_non_shell_tools():
     assert _run({"tool_name": "Bash", "tool_input": {"command": "git status"}}) == {}
     assert _run({"tool_name": "Read", "tool_input": {"file_path": ".env"}}) == {}
     assert _run("not-json") == {}
+
+
+def _denied(command: str) -> bool:
+    res = _run({"tool_name": "Bash", "tool_input": {"command": command}})
+    return bool(res) and res["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_denies_case_variants():
+    assert _denied("git add .ENV")
+    assert _denied("git add config/.Env.local")
+    assert not _denied("git add .ENV.EXAMPLE")
+
+
+def test_denies_globs_that_match_env():
+    assert _denied("git add .en*")
+    assert _denied("git add '*.env*'")
+    assert _denied("git add .e?v")
+    assert _denied("git add .[e]nv")
+    assert _denied("git add .env.*")
+
+
+def test_allows_benign_globs_and_bulk_adds():
+    assert not _denied("git add .")
+    assert not _denied("git add -A")
+    assert not _denied("git add src/*")
+    assert not _denied("git add *.py")
+    assert not _denied("git add .env.example .env.template .env.sample")
+    assert not _denied("git add .env.exa*")
+
+
+def test_denies_after_background_ampersand():
+    assert _denied("sleep 1 & git add .env")
+    assert _denied("echo hi &git add .env")
+    assert not _denied("echo hi 2>&1 && git add README.md")
+    assert not _denied("echo hi &> /dev/null; git add README.md")
+
+
+def test_denies_wrapped_commands():
+    assert _denied("env VAR=x git add .env")
+    assert _denied("env -i FOO=1 git add .env")
+    assert _denied("command git add .env")
+    assert _denied('bash -c "git add .env"')
+    assert _denied("sh -c 'git add .env'")
+    assert _denied("sh -lc 'echo ok; git add .env.production'")
+    assert _denied("bash -c \"sh -c 'git add .env'\"")
+    assert not _denied("bash -c 'git add README.md'")

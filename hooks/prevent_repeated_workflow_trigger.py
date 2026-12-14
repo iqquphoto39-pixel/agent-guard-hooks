@@ -101,9 +101,11 @@ def parse_trigger_segment(segment: str) -> tuple[str | None, str | None] | None:
         return repo, "__pr_merge__"
 
     if sub1 == "api":
-        rest_head = " ".join(tokens[2:6]).lower()
-        if "dispatches" in rest_head:
-            return repo, None
+        for tok in tokens[2:]:
+            if tok.startswith("-"):
+                continue
+            if re.search(r"/dispatches/?(?:\?.*)?$", tok.strip("\"'").lower()):
+                return repo, None
 
     return None
 
