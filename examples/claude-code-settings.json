@@ -1,0 +1,65 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/check_hooks_sync.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/check_background_agent_timeout.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/prevent_env_commit.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/prevent_repeated_workflow_trigger.py",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/prevent_file_overwrite.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent-guard-hooks/hooks/log_skill_use.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
