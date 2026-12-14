@@ -72,6 +72,10 @@ Verified on **2026-12-15**:
 - OpenAI Codex CLI Hooks: https://learn.chatgpt.com/docs/hooks
 - Google Antigravity Hooks: https://antigravity.google/docs/hooks (Markdown mirror: https://antigravity.google/docs/hooks.md)
 
+## Limitations
+
+These hooks are best-effort guardrails that parse shell command text. They are not a security boundary: a determined or adversarial agent can bypass them (for example through indirect execution, variable expansion, encoded commands, or tools the parser does not model). Antigravity CLI fails open when a hook errors or times out, so a crashing hook does not block the action. Use real access controls (permissions, sandboxing, branch protection, secret scanning) for anything that must be enforced.
+
 ## Running Tests
 
 ```bash
